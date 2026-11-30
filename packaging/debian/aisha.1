@@ -1,4 +1,4 @@
-.TH AISHA 1 "November 2026" "aisha 0.16.2" "User Commands"
+.TH AISHA 1 "November 2026" "aisha 0.17.0" "User Commands"
 .SH NAME
 aisha \- ai$ha (ai shell hybrid alpha), a bash-compatible shell with plain-language requests
 .SH SYNOPSIS
@@ -31,7 +31,11 @@ is an interactive shell that accepts both bash and plain-language requests.
 Real commands (a program on PATH with flags, paths, pipes or redirects) are
 passed to bash unchanged.
 Other lines are passed to a deterministic rule engine; the command is built
-from the words, and the interpretation is printed on a line starting with \(->.
+from the words and printed on a dim line starting with \(ua; changes that ask
+first, guesses, model answers and requests with ignored words also show the
+interpretation, and
+.B why
+shows it for the last request.
 Only when the rules are not confident is a small local language model queried,
 through any OpenAI-compatible server; its command is always shown and
 confirmed before execution, and approved answers are remembered.
@@ -149,6 +153,9 @@ false: no hint after a failed bash line
 .TP
 .B AISHA_LINE_EDITOR
 readline: the plain prompt, without gray predictions
+.TP
+.B AISHA_SHOW
+compact (default), full (interpretation too) or quiet
 .TP
 .B AISHA_CONFIRM
 llm (default), always, or destructive

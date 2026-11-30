@@ -50,7 +50,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass, field
 
-VERSION = "0.16.2"
+VERSION = "0.17.0"
 NAME = "ai$ha"             # the shell's name as shown: ai shell hybrid alpha. The command stays `aisha`
 TAGLINE = "ai shell hybrid alpha"   # ($ in a command name would be read as a variable by every shell)
 
@@ -89,6 +89,7 @@ DEFAULTS = {
     "llm_model_file": "",                   # .gguf model for llm_server
     "fix_hint": True,                       # after a bash line fails (exit 2, 126, 127): "?" asks what was meant
     "line_editor": "aisha",                 # aisha: gray predictions of file names | readline: the plain prompt
+    "show": "compact",                      # compact: one "↳ command" line | full: rationale too | quiet
 }
 ENV_KEYS = {
     "llm": "AISHA_LLM",
@@ -104,6 +105,7 @@ ENV_KEYS = {
     "llm_model_file": "AISHA_LLM_MODEL_FILE",
     "fix_hint": "AISHA_FIX_HINT",
     "line_editor": "AISHA_LINE_EDITOR",
+    "show": "AISHA_SHOW",
 }
 
 
@@ -8728,6 +8730,7 @@ aisha commands:
   !<command>         plain bash, no rules         ?<request>         direct LLM query
   ?                  after a failed bash line: what was meant (rules, then the model)
   explain <request>  command that would run       again              repetition of the last line
+  why                how the last request was read (rationale and command)
   teach <request> = <command>                    e.g. teach backup {dir} = tar -czf {dir}.tgz {dir}
   learned / forget   taught phrases               llm                check of the optional language model
   exit               end of session (or Ctrl-D)   aisha --setup      optional small language model
@@ -8917,6 +8920,8 @@ class Shell:
                 "fix", "fix it", "fix that", "what did i mean", "what was meant", "help with that")):
             return self.fix_failed(*failed)
         low = line.lower().strip(" ?!.")
+        if low in ("why", "why that", "why this", "explain that", "explain it", "explain last", "how did you read that"):
+            return self.show_why()
         if line in ("help", "?") or low in (
                 "what can you do", "what can i ask", "what can i say", "what can you help with", "what do you understand",
                 "help me", "examples", "show examples", "show me examples", "commands", "what can i do"):
@@ -9167,12 +9172,12 @@ class Shell:
 
     # -- showing and running a plan
     def execute(self, plan: Plan, phrase: str | None = None) -> int:
-        say(dim("→ " + plan.rationale()))
-        say(bold("$ ") + plan.command)
-        if self.dry_run or plan.show_only:
-            return 0
         need = plan.destructive or self.cfg["confirm"] == "always" or \
             (self.cfg["confirm"] == "llm" and plan.source in ("llm", "guess"))
+        self.last_plan = plan
+        self.show_plan(plan, full=need)
+        if self.dry_run or plan.show_only:
+            return 0
         if plan.destructive and plan.preview:
             self.show_preview(plan.preview)
         if need:
@@ -9195,6 +9200,26 @@ class Shell:
             pattern, template = self.memory.learn(phrase, plan.command)   # file names etc. become slots
             say(dim(f"(remembered: “{pattern}” → {template}; next time without the LLM)"))
         return rc
+
+    def show_plan(self, plan: Plan, full: bool = False) -> None:
+        """How a request turns into a command. Everything that needs a decision or
+        carries doubt is shown in full; a confident read-only one is one dim line."""
+        mode = str(self.cfg.get("show", "compact")).lower()
+        doubt = bool(plan.unknown) or plan.source in ("llm", "guess") or plan.show_only or self.dry_run
+        if mode == "full" or full or doubt:
+            say(dim("→ " + plan.rationale()))
+            say(bold("$ ") + plan.command)
+        elif mode != "quiet":
+            say(dim("↳ " + plan.command))
+
+    def show_why(self) -> int:
+        plan = getattr(self, "last_plan", None)
+        if not plan:
+            say(dim("nothing to explain yet"))
+            return 1
+        say(dim("→ " + plan.rationale()))
+        say(bold("$ ") + plan.command)
+        return 0
 
     def show_preview(self, cmd: str) -> None:
         r = subprocess.run(["bash", "-c", cmd], cwd=self.cwd, env=self.env,
