@@ -46,7 +46,7 @@ processing stops at the first step that handles it.
 | 3. Rules | The sentence is split into slots (action, location, file types, size, age, owner, name and content keywords, sort, limit) and matched against about 140 recipes; the command is built from the slots. Typos, synonyms ("erase", "relocate", "display") and a trailing verb ("README.md delete") are retried. The command is printed on a dim `↳` line; `why` shows the interpretation. | ~1 ms |
 | 4. Built-in model | When the rules are unsure, a small statistical model inside aisha (TF-IDF over words and character trigrams, 361 request templates, no download) selects the closest known requests, fills in file names, numbers and quoted text from the line, and offers the candidates accepted by the rules as a numbered list. | ~2 ms |
 | 5. Teach | When nothing matches, a bash command typed once is executed and stored, with the values from the request as slots. Explicit form: `teach backup {dir} = tar -czf {dir}.tgz {dir}`. | — |
-| (optional) | A small language model, active only after `aisha --setup`. Off by default. | ~1 s |
+| Language model | A small local language model, installed by default by `./install.sh` (or later with `aisha --setup`); without one, the steps above handle the request. | ~1 s |
 
 Questions such as "how do I delete empty folders?" print the command without
 executing it.
@@ -376,9 +376,11 @@ phrases; `llm` checks the model; `help` prints examples.
 mishandled requests and a third judged the results. All 109 accepted findings
 are fixed and included in `tests/phrases.tsv`.
 
-## Optional language model
+## Language model
 
-Not required; no model is used unless one is set up:
+`./install.sh` installs it by default. It is not required: without one, the
+rules and the built-in model handle most requests, and no model is used unless
+one is set up. Setup and removal:
 
 ```sh
 aisha --setup            # Qwen2.5-Coder 0.5B (0.5 GB) + Mozilla's llamafile server (~45 MB)
@@ -433,13 +435,16 @@ newer).
 Two questions are asked, each only while the item is not yet set up;
 otherwise the current state is reported.
 
-- **Language model.** Asked while no model is set up: a small local model
-  (Qwen2.5-Coder 0.5B run by llamafile, about 550 MB) for requests unknown to
-  the rules, downloaded with `aisha --setup`. An existing model is reported
-  instead. `./install.sh --with-llm` installs it without the question
-  (`--with-llm 1.5b` or `3b` for a larger model), `--no-llm` skips the
-  question, and `aisha --setup` adds a model at any later time.
-  `./update.sh` reports both states without asking.
+- **Language model, installed by default.** While no model is set up, a
+  small local model (Qwen2.5-Coder 0.5B run by llamafile, about 550 MB) for
+  requests unknown to the rules is downloaded with `aisha --setup`: in a
+  terminal after a `[Y/n]` question (Enter installs it), without a terminal
+  or with `--no-ask` without asking. `--no-llm` leaves it out;
+  `--with-llm 1.5b` or `3b` installs a larger model; `aisha --setup` adds one
+  at any later time and `aisha --setup remove` deletes it. An existing model
+  is reported instead. `./update.sh` reports both states without asking, so
+  an earlier "no" stays. Run with `sudo`, the installer sets up no model: it
+  belongs to a user account.
 - **aisha in new terminal windows.** For GNOME Terminal (Ubuntu, Linux Mint
   Cinnamon) and Konsole, the profile is changed. For Xfce Terminal (Linux
   Mint Xfce, Xubuntu) and other terminal apps, four lines are added to
@@ -449,7 +454,8 @@ otherwise the current state is reported.
   gives plain bash in one window. Later changes:
   `packaging/terminal-default.sh set`, `unset` or `status`.
 
-`./install.sh --no-ask` skips both questions. For use everywhere, ssh
+`./install.sh --no-ask` skips both questions and takes the defaults: the
+model is installed, terminal windows stay as they are. For use everywhere, ssh
 included, aisha can be set as the login shell: `chsh -s /usr/bin/aisha`
 (revert: `chsh -s /bin/bash`).
 

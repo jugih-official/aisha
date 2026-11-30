@@ -2,9 +2,10 @@
 # install.sh — install (or update) ai$ha, the ai shell hybrid alpha (command: aisha).
 #   On Debian/Ubuntu: builds the Debian package and installs it with apt.
 #   Elsewhere, or with --local: puts aisha in /usr/local without a package.
-#   Questions: the optional local language model, while none is set up (--with-llm [0.5b|1.5b|3b]
-#   installs it without the question, --no-llm skips the question); aisha in new terminal windows,
-#   while they don't open it. --no-ask skips both questions.
+#   The local language model is installed by default while none is set up: a [Y/n] question in a
+#   terminal, without asking otherwise (--with-llm [0.5b|1.5b|3b] picks the size, --no-llm leaves it
+#   out). Asked too: aisha in new terminal windows, while they don't open it. --no-ask skips the
+#   questions and takes the defaults (model yes, terminal windows unchanged).
 #   Later: aisha --setup, packaging/terminal-default.sh set|unset.
 set -euo pipefail
 
@@ -31,7 +32,7 @@ for arg in "$@"; do
         aisha|--aisha) ;;
         --local|--force) MODE=local ;;
         --deb) MODE=deb ;;
-        --no-ask) ASK_TERMINAL=0; [ "$LLM" = ask ] && LLM=no ;;
+        --no-ask) ASK_TERMINAL=0; [ "$LLM" = ask ] && LLM=yes ;;
         *) die "unknown option: $arg (try --help)" ;;
     esac
 done
@@ -100,14 +101,17 @@ elif [ "$LLM" = yes ]; then
     $AISHA_CMD --setup "$LLM_SIZE" --yes || yellow "the language model was not set up; retry: aisha --setup"
 elif model="$(llm_ready)"; then
     green "Language model: $model is set up. (A bigger one: ./install.sh --with-llm 1.5b, or aisha --setup 1.5b)"
-elif [ "$LLM" = ask ] && [ -t 0 ] && [ -z "${AISHA_UPDATING:-}" ]; then
-    echo 'Language model (optional): ai$ha works without one; its rules and built-in model handle most requests.'
-    echo "A small local model answers the rest: Qwen2.5-Coder 0.5B run by llamafile, about 550 MB to download,"
-    echo "no cloud and no API key. It starts only when a request needs it."
-    read -r -p "Install the language model now? [y/N] " yn
+elif [ "$LLM" = ask ] && [ -z "${AISHA_UPDATING:-}" ]; then
+    echo 'Language model: a small local model answers what the rules and the built-in model do not know:'
+    echo "Qwen2.5-Coder 0.5B run by llamafile, about 550 MB to download, no cloud and no API key."
+    echo "It starts only when a request needs it. (Without it, ai\$ha still handles most requests.)"
+    yn=y
+    if [ -t 0 ]; then
+        read -r -p "Install the language model now? [Y/n] " yn || yn=y
+    fi
     case "${yn,,}" in
-        y|yes) echo; $AISHA_CMD --setup "$LLM_SIZE" --yes || yellow "the language model was not set up; retry: aisha --setup" ;;
-        *) echo "  not installed. Later setup: aisha --setup   (or ./install.sh --with-llm)" ;;
+        n|no) echo "  not installed. Later setup: aisha --setup   (or ./install.sh --with-llm)" ;;
+        *) echo; $AISHA_CMD --setup "$LLM_SIZE" --yes || yellow "the language model was not set up; retry: aisha --setup" ;;
     esac
 else
     echo "Language model: not installed (optional). Setup: aisha --setup   (or ./install.sh --with-llm)"
