@@ -50,7 +50,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass, field
 
-VERSION = "0.17.1"
+VERSION = "0.18.0"
 NAME = "ai$ha"             # the shell's name as shown: ai shell hybrid alpha. The command stays `aisha`
 TAGLINE = "ai shell hybrid alpha"   # ($ in a command name would be read as a variable by every shell)
 
@@ -89,7 +89,7 @@ DEFAULTS = {
     "llm_model_file": "",                   # .gguf model for llm_server
     "fix_hint": True,                       # after a bash line fails (exit 2, 126, 127): "?" asks what was meant
     "line_editor": "aisha",                 # aisha: gray predictions of file names | readline: the plain prompt
-    "show": "compact",                      # compact: one "↳ command" line | full: rationale too | quiet
+    "show": "compact",                      # compact: what was understood, in plain words | command | full | quiet
 }
 ENV_KEYS = {
     "llm": "AISHA_LLM",
@@ -1340,6 +1340,50 @@ def render_find(spec: FindSpec, action: str = "list", default_rec: bool = True) 
         cmd = cmd.replace("find / ", "find / -xdev ", 1)
         cmd = cmd.replace(" -print", " -print 2>/dev/null", 1) if "-print " in cmd + " " else cmd
     return cmd
+
+
+# What a plan does, in everyday words: "list: in this folder, changed more than 1 day ago".
+PLAIN_PARTS = [
+    (r"^here \(top level only\)$", "in this folder"),
+    (r"^here and subfolders$", "in this folder and its subfolders"),
+    (r"^home \(top level only\)$", "in the home folder"),
+    (r"^home and subfolders$", "in the home folder and its subfolders"),
+    (r"^whole system(?: \(top level only\)| and subfolders)?$", "on the whole computer"),
+    (r"^parent folder \(top level only\)$", "in the parent folder"),
+    (r"^(\S+) \(top level only\)$", r"in \1"),
+    (r"^(\S+) and subfolders$", r"in \1 and its subfolders"),
+    (r"^modified older than (.+?)(?: \(\d+ days\))?$", r"changed more than \1 ago"),
+    (r"^modified within the last (.+?)(?: \(\d+ days\))?$", r"changed in the last \1"),
+    (r"^modified (since|before) (.+)$", r"changed \1 \2"),
+    (r"^modified (.+)$", r"changed \1"),
+    (r"^old = not modified in (.+)$", r"not changed in \1"),
+    (r"^sorted (.+)$", r"\1"),
+    (r"^type: (\S+?)\s*\(.*\)$", r"\1 files"),
+    (r"^type: (.+)$", r"\1 files"),
+    (r"^name ~ \*(.+?)\*$", r'name contains "\1"'),
+    (r"^name ~ (.+)$", r"name like \1"),
+    (r"^name = (.+)$", r"named \1"),
+    (r"^name or content ~ (.+)$", r"name or text contains \1"),
+    (r"^content ~ (.+)$", r"text contains \1"),
+    (r"^size > (.+)$", r"bigger than \1"),
+    (r"^size < (.+)$", r"smaller than \1"),
+    (r"^shown, not run: question form$", "shown only, not run"),
+    (r"^(?:case-insensitive|any case)$", ""),
+    (r"^say 'recursively' to include subfolders$", ""),
+]
+
+
+def plain_rationale(plan: Plan) -> str:
+    parts = []
+    for w in plan.why:
+        w = (w or "").strip()
+        for pat, rep in PLAIN_PARTS:
+            if re.search(pat, w):
+                w = re.sub(pat, rep, w)
+                break
+        if w and w not in parts:
+            parts.append(w)
+    return plan.intent + (": " + ", ".join(parts) if parts else "")
 
 
 def where_label(spec: FindSpec, default_rec: bool) -> str:
@@ -9202,22 +9246,24 @@ class Shell:
         return rc
 
     def show_plan(self, plan: Plan, full: bool = False) -> None:
-        """How a request turns into a command. Everything that needs a decision or
-        carries doubt is shown in full; a confident read-only one is one dim line."""
+        """What a request was understood as. A confident, read-only one: one short line in
+        plain words. Anything to decide or with doubt: that line and the exact command."""
         mode = str(self.cfg.get("show", "compact")).lower()
         doubt = bool(plan.unknown) or plan.source in ("llm", "guess") or plan.show_only or self.dry_run
         if mode == "full" or full or doubt:
-            say(dim("→ " + plan.rationale()))
+            say(dim("↳ " + plain_rationale(plan)))
             say(bold("$ ") + plan.command)
-        elif mode != "quiet":
+        elif mode == "command":
             say(dim("↳ " + plan.command))
+        elif mode != "quiet":
+            say(dim("↳ " + plain_rationale(plan)))
 
     def show_why(self) -> int:
         plan = getattr(self, "last_plan", None)
         if not plan:
             say(dim("nothing to explain yet"))
             return 1
-        say(dim("→ " + plan.rationale()))
+        say(plain_rationale(plan))
         say(bold("$ ") + plan.command)
         return 0
 

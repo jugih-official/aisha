@@ -554,16 +554,21 @@ class TestShellSession(LabTest):
         aisha.say = lambda *x, **k: shown.append(aisha.re.sub(r"\x1b\[[0-9;]*m", "", " ".join(map(str, x))))
         try:
             self.sh.handle("show the 2 biggest files here")
-            self.assertEqual([x for x in shown if x.startswith(("↳", "→", "$ "))][:1][0][:2], "↳ ")
-            self.assertFalse(any(x.startswith("→") for x in shown))
+            line = [x for x in shown if x.startswith(("↳", "→", "$ "))][0]
+            self.assertTrue(line.startswith("↳ list"), shown)          # what was understood, not the command
+            self.assertFalse(any(x.startswith(("→", "$ ")) for x in shown))
             shown.clear()
             self.sh.handle("why")
-            self.assertTrue(shown[0].startswith("→ "), shown)
+            self.assertTrue(shown[0].startswith("list"), shown)      # plain words, no symbols
             self.assertTrue(shown[1].startswith("$ "), shown)
             shown.clear()
             self.sh.cfg["show"] = "full"
             self.sh.handle("show the 2 biggest files here")
-            self.assertTrue(any(x.startswith("→ ") for x in shown), shown)
+            self.assertTrue(any(x.startswith("$ ") for x in shown), shown)
+            shown.clear()
+            self.sh.cfg["show"] = "command"
+            self.sh.handle("show the 2 biggest files here")
+            self.assertTrue(any(x.startswith("↳ find") for x in shown), shown)
             shown.clear()
             self.sh.cfg["show"] = "quiet"
             self.sh.handle("show the 2 biggest files here")

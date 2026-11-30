@@ -14,19 +14,19 @@ rules are unsure.
 ```
 $ aisha
 ai$ha ~/lab $ find recursively files older that 2 months from this folder
-↳ find . -path '*/.git' -prune -o -type f -mtime +60 -print
+↳ find: in this folder and its subfolders, changed more than 2 months ago
 ./run1/old-results.csv
 
 ai$ha ~/lab $ why
-→ find · here and subfolders · modified older than 2 months (60 days)
+find: in this folder and its subfolders, changed more than 2 months ago
 $ find . -path '*/.git' -prune -o -type f -mtime +60 -print
 
 ai$ha ~/lab $ edit logs.txt with micro
-↳ micro logs.txt
+↳ edit: logs.txt, with micro
 
 ai$ha ~/lab $ git status                  # bash commands are passed to bash unchanged
 ai$ha ~/lab $ delete all .tmp files
-→ delete · here and subfolders · type: .tmp
+↳ delete: in this folder and its subfolders, .tmp files
 $ find . -mindepth 1 -type f -iname '*.tmp' -not -path '*/.git/*' -delete
 1 match:
   ./old.tmp
@@ -43,7 +43,7 @@ processing stops at the first step that handles it.
 |---|---|---|
 | 1. Shell | Commands on `PATH`, aliases, functions, shell syntax (`for`, `f() {`, `X=1`), pipes and redirects are passed to bash unchanged. Everyday verbs that are also command names (`find big files`, `kill firefox`, `go up`, `install htop`, `edit x`) are sent to the rules when the rules are confident. | instant |
 | 2. Taught | Taught or approved phrases are replayed, including taught templates: after "frobnicate notes.md" is taught, "frobnicate other.md" is handled as well. | instant |
-| 3. Rules | The sentence is split into slots (action, location, file types, size, age, owner, name and content keywords, sort, limit) and matched against about 140 recipes; the command is built from the slots. Typos, synonyms ("erase", "relocate", "display") and a trailing verb ("README.md delete") are retried. The command is printed on a dim `↳` line; `why` shows the interpretation. | ~1 ms |
+| 3. Rules | The sentence is split into slots (action, location, file types, size, age, owner, name and content keywords, sort, limit) and matched against about 140 recipes; the command is built from the slots. Typos, synonyms ("erase", "relocate", "display") and a trailing verb ("README.md delete") are retried. What was understood is printed in plain words on a dim `↳` line; `why` shows the exact command. | ~1 ms |
 | 4. Built-in model | When the rules are unsure, a small statistical model inside aisha (TF-IDF over words and character trigrams, 361 request templates, no download) selects the closest known requests, fills in file names, numbers and quoted text from the line, and offers the candidates accepted by the rules as a numbered list. | ~2 ms |
 | 5. Teach | When nothing matches, a bash command typed once is executed and stored, with the values from the request as slots. Explicit form: `teach backup {dir} = tar -czf {dir}.tgz {dir}`. | — |
 | Language model | A small local language model, installed by default by `./install.sh` (or later with `aisha --setup`); without one, the steps above handle the request. | ~1 s |
@@ -336,7 +336,7 @@ aisha --doctor                          # check of tools, fallbacks, built-in mo
 Built-in commands: `!cmd` bypasses the rules and runs bash; `?request`
 bypasses the rules and queries the LLM; `?` alone right after a failed bash
 line asks what was meant; `explain <request>` prints the command
-that would run; `why` shows how the last request was read; `learned` / `forget <request>` list and remove remembered
+that would run; `why` shows how the last request was understood and the exact command; `learned` / `forget <request>` list and remove remembered
 phrases; `llm` checks the model; `help` prints examples.
 
 ## Safety
@@ -414,7 +414,7 @@ Settings are read from `~/.config/aisha/config.json` or the environment:
 | `prompt_git` | `AISHA_PROMPT_GIT` | `false` (`true` shows `git:branch` in the prompt) |
 | `banner` | `AISHA_BANNER` | `true` (`false` hides the greeting) |
 | `fix_hint` | `AISHA_FIX_HINT` | `true` (`false`: no "?" hint after a failed bash line) |
-| `show` | `AISHA_SHOW` | `compact`: one dim `↳ command` line for confident read-only requests; `full`: the rationale line too; `quiet`: nothing for those. Changes, guesses, model answers and requests with ignored words are always shown in full |
+| `show` | `AISHA_SHOW` | `compact`: one dim `↳` line saying in plain words what was understood; `command`: that line shows the command instead; `full`: both; `quiet`: nothing. Changes that ask first, guesses, model answers and requests with ignored words always show the plain line and the exact command |
 | `line_editor` | `AISHA_LINE_EDITOR` | `aisha` (gray predictions of file names; `readline`: the plain prompt) |
 
 ## Installation
