@@ -488,7 +488,10 @@ stand-in server.
 `mkdir`, `chmod`, `ping`, port checks, DNS, traceroute, `curl`), each option
 asked for in many wordings (1,325 in all). Sort keys are generated in every
 form: "by X", "sorted by X", "in X order", "in the order of X", "according to
-X". `python3 tests/test_options.py` prints every miss. Words about how to sort
+X". Which end comes first can be said in any degree and any of these forms:
+"new first", "by newest", "sorted by biggest", "old to new", "big to small",
+"newest pdf files first", "with the oldest on top", also after a bare `ls`
+("ls new first"). `python3 tests/test_options.py` prints every miss. Words about how to sort
 or show (order, sorted, alphabetical, reverse) are never used as file-name
 filters; a leftover one lowers confidence, so the request goes to the
 suggestions or the language model instead of running the wrong command.

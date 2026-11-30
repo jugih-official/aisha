@@ -519,6 +519,33 @@ list all the files on this folder by time	ls -lhAt
 list all the files on this folder by file name	ls -lhA
 list files by size smallest first	ls -lhSr
 list files newest last	ls -lhtr
+list files new first	ls -lht
+list files by new first	ls -lht
+list files old first	ls -lhtr
+list files older first	ls -lhtr
+list files big first	ls -lhS
+list files small first	ls -lhSr
+list files new to old	ls -lht
+list files from old to new	ls -lhtr
+list files big to small	ls -lhS
+list files by oldest	ls -lhtr
+list files sort by new	ls -lht
+list files sorted newest first	ls -lht
+list files sorted by biggest	ls -lhS
+list files newest files first	ls -lht
+list files new ones first	ls -lht
+list files with the oldest on top	ls -lhtr
+list files latest at the bottom	ls -lhtr
+list pdf files new first	ls -lht -- *.pdf
+list newest pdf files first	ls -lht -- *.pdf
+list folders new first	ls -lhtd -- */
+find pdf files old first	*.pdf ;; | sort |
+find files older than 3 days new first	-mtime +2 ;; sort -r
+ls new first	ls -lht
+ls old to new	ls -lhtr
+ls by size	ls -lhS
+ls src	!SHELL
+move files from old to new	mv -i
 list files by extension	ls -lhX
 list files z to a	ls -lhr
 list one file per line	ls -1

@@ -50,7 +50,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass, field
 
-VERSION = "0.18.1"
+VERSION = "0.18.2"
 NAME = "ai$ha"             # the shell's name as shown: ai shell hybrid alpha. The command stays `aisha`
 TAGLINE = "ai shell hybrid alpha"   # ($ in a command name would be read as a variable by every shell)
 
@@ -746,6 +746,61 @@ SORT_LABEL = {("size", True): "largest first", ("size", False): "smallest first"
               ("name", False): "by name", ("name", True): "by name, reversed"}
 RECENT = r"(?:most\s+)?recent(?:ly)?(?:\s+(?:modified|changed|edited|updated|created))?|(?:modified|changed|edited|updated)\s+recently"
 
+# Words that say which end comes first, in any degree: "new", "newer", "newest".
+ORDER_ADJ = [
+    (r"new(?:er|est)?|latest|(?:more\s+|most\s+)?recent(?:ly\s+(?:modified|changed|edited|updated|created))?"
+     r"|fresh(?:er|est)?|young(?:er|est)", "time", True),
+    (r"old(?:er|est)?|earliest|least\s+recent|ancient", "time", False),
+    (r"big(?:ger|gest)?|large(?:r|st)?|heav(?:y|ier|iest)|hug(?:e|er|est)", "size", True),
+    (r"small(?:er|est)?|tin(?:y|ier|iest)|light(?:er|est)?", "size", False),
+]
+_ADJ = "|".join(f"(?:{p})" for p, *_ in ORDER_ADJ)
+_SORT_V = r"(?:(?:sort(?:ed)?|order(?:ed)?|arrang(?:e|ed)|rank(?:ed)?|list(?:ed)?)\s+(?:them\s+|it\s+)?)"
+_ONES = r"(?:\s+(?:ones?|items?|entries|stuff|things))"
+_NOUN = r"(?:files?|folders?|director(?:y|ies)|ones?|items?|entries|stuff|things|documents?|photos?|images?|pictures?|videos?)"
+_POS = r"(first|last|on\s+top|on\s+the\s+bottom|at\s+the\s+(?:top|bottom|end|start|beginning))"
+
+
+def _order_of(word: str) -> tuple[str, bool]:
+    return next((k, d) for p, k, d in ORDER_ADJ if re.fullmatch(p, word))
+
+
+def take_order(u: Utterance) -> tuple[str, bool] | None:
+    """Which end comes first, in any wording: "new first", "by newest", "sorted big to small",
+    "newest pdf files first", "with the oldest at the bottom". Returns (key, descending)."""
+    def folder(word):          # "from old to new" moves between folders named old and new
+        return os.path.isdir(os.path.join(u.cwd, word))
+    moving = re.search(r"\b(?:move|mv|copy|cp|sync|rsync|transfer|migrate)\b", u.low)
+
+    # "new to old", "from biggest to smallest", "sorted by large to small"
+    m = re.search(rf"\b{_SORT_V}?(?:(?:by|from)\s+)?(?:the\s+)?({_ADJ}){_ONES}?\s+(?:to|-|→|through|till|until)\s+"
+                  rf"(?:the\s+)?({_ADJ}){_ONES}?\b", u.text)
+    if m and not (folder(m.group(1)) or folder(m.group(2)) or (moving and "from" in m.group(0).split())):
+        (k1, d1), (k2, d2) = _order_of(m.group(1)), _order_of(m.group(2))
+        if k1 == k2 and d1 != d2:
+            u.blank(m.start(), m.end())
+            return k1, d1
+    # "new first", "by newest first", "the oldest ones last", "newest pdf files first"
+    m = re.search(rf"\b{_SORT_V}?(?:(?:by|with|from)\s+)?(?:the\s+)?(?P<adj>{_ADJ})"
+                  rf"(?:{_ONES}|\s+(?P<mid>(?:[\w.*]+\s+){{0,2}}?{_NOUN}))?\s+(?:(?:come|comes|go|goes|are|is)\s+)?"
+                  rf"(?P<pos>{_POS[1:-1]})\b", u.text)
+    if m:
+        key, desc = _order_of(m.group("adj"))
+        u.blank(m.start(), m.end())
+        if m.group("mid") and not re.fullmatch(r"files?|ones?|items?|entries|stuff|things", m.group("mid")):
+            # keep "pdf files" in "newest pdf files first" for the filters
+            s, e = m.span("mid")
+            u.text = u.text[:s] + u.low[s:e] + u.text[e:]
+        first = re.search(r"first|top|start|beginning", m.group("pos")) is not None
+        return key, desc if first else not desc
+    # "by new", "sorted by newest", "sort by the most recent ones", "sorted biggest"
+    m = re.search(rf"\b(?:{_SORT_V}?by|(?:sort(?:ed)?|order(?:ed)?))\s+(?:the\s+)?({_ADJ}){_ONES}?\b"
+                  rf"(?!\s+(?:than|ago|\d))", u.text)
+    if m and not folder(m.group(1)):
+        u.blank(m.start(), m.end())
+        return _order_of(m.group(1))
+    return None
+
 
 def take_sort_limit(u: Utterance, spec: FindSpec) -> None:
     m = u.take(rf"\b(?:the\s+)?(?:top|first)\s+{NUM}\b(?!\s*(?:lines?|bytes?))")
@@ -1144,6 +1199,9 @@ def take_types(u: Utterance, spec: FindSpec) -> None:
 def parse_filters(u: Utterance, spec: FindSpec) -> None:
     # "apart from X" is an exclusion, not a starting folder (same length keeps offsets)
     u.text = re.sub(r"\bapart\s+from\b", lambda m: "except".ljust(len(m.group(0))), u.text)
+    order = take_order(u)            # before the time words: "old first" is an order, not a filter
+    if order:
+        spec.sort = order
     take_size(u, spec)
     take_time(u, spec)
     take_sort_limit(u, spec)
@@ -1520,6 +1578,9 @@ def take_ls_options(u: Utterance) -> dict:
     """Listing parameters in any wording: sort key and direction, format, what to include."""
     o = {"key": None, "rev": None, "fmt": None, "all": False, "only": None, "dirs_first": False,
          "classify": False, "full_time": False, "bytes": False, "block": None, "why": []}
+    order = take_order(u)            # "new first", "by biggest", "old to new"
+    if order:
+        o["key"], o["rev"] = order[0], order[1] != LS_DEFAULT_DESC[order[0]]
     if u.take(r"\bunsorted\b|\bnot\s+sorted\b|\b(?:without|with\s+no|no)\s+sorting\b|"
               r"\bin\s+(?:the\s+)?(?:directory|disk|no(?:\s+particular)?)\s+order\b"):
         o["key"] = "none"
@@ -1567,22 +1628,6 @@ def take_ls_options(u: Utterance) -> dict:
     if u.take(r"\b(?:with\s+)?(?:file\s*)?type\s+(?:indicators|markers|symbols)\b|\bclassif(?:y|ied)\b|\bmark\s+(?:the\s+)?(?:folders|directories|types)\b"):
         o["classify"] = True
         o["why"].append("type markers")
-    # "largest to smallest", "from oldest to newest"
-    m = u.take(r"\b(?:from\s+)?(?:the\s+)?(largest|biggest|smallest|tiniest|newest|latest|oldest|most\s+recent)\s+"
-               r"(?:to|-|→)\s+(?:the\s+)?(?:largest|biggest|smallest|tiniest|newest|latest|oldest|least\s+recent)\b")
-    if m:
-        word = m.group(1)
-        o["key"] = o["key"] or ("size" if word in ("biggest", "largest", "smallest", "tiniest") else "time")
-        o["rev"] = word not in ("newest", "latest", "most recent", "biggest", "largest")
-    # direction words that also name a key
-    m = u.take(r"\b(newest|latest|most\s+recent|recent|biggest|largest|oldest|smallest|least\s+recent|tiniest)\s+"
-               r"(first|last|on\s+top|at\s+the\s+(?:top|bottom)|at\s+the\s+end)\b")
-    if m:
-        word, where = m.group(1), m.group(2)
-        o["key"] = o["key"] or ("size" if word in ("biggest", "largest", "smallest", "tiniest") else "time")
-        big_first = word in ("newest", "latest", "most recent", "recent", "biggest", "largest")
-        first = where in ("first", "on top", "at the top")
-        o["rev"] = not (big_first == first)
     if u.take(r"\b(?:from\s+)?z\s*(?:to|-|→)\s*a\b|"
               r"\b(?:(?:sorted|ordered|arranged|sort)\s+)?(?:in\s+)?(?:reversed?|backwards?|inverse)\s+(?:alphabetical(?:ly)?|alphabetic|abc)(?:\s+order)?\b|"
               r"\b(?:(?:sorted|ordered|arranged|sort)\s+)?alphabetical(?:ly)?\s+(?:in\s+)?(?:reversed?|backwards|descending)(?:\s+order)?\b"):
@@ -1647,6 +1692,8 @@ def h_list(u: Utterance) -> Plan | None:
             or (opts["only"] == "files" and spec.limit) or (spec.ftype == "f" and spec.limit))
     why = [where_label(spec, False)] + spec.why + opts["why"] + (["including hidden"] if show_all else [])
     if rich:
+        if spec.sort and SORT_LABEL[spec.sort] not in " ".join(why):
+            why.append(SORT_LABEL[spec.sort])
         if opts["only"] == "files":
             spec.ftype = "f"
         cmd = render_find(spec, default_rec=False)
@@ -1661,7 +1708,9 @@ def h_list(u: Utterance) -> Plan | None:
         short += k[2]
         if k[3]:
             extra.append(k[3])
-        if key != "name" or rev:
+        if key in ("size", "time"):
+            why.append(SORT_LABEL[(key, not rev)])
+        elif key != "name" or rev:
             why.append(f"sorted by {key}" + (", reversed" if rev else ""))
     elif rev:
         why.append("reversed")
@@ -7567,6 +7616,13 @@ def looks_like_shell(line: str, path_env: str | None = None, cwd: str | None = N
             and not re.search(r"[|&;<>`$]", line) and re.search(HOST_RX, line.lower())
             and (len(rest) > 1 or re.search(r":\d{1,5}$", rest[0]))):
         plan = interpret(line, cwd)          # "ping 10.0.0.5 on port 50", "test connection to host:80"
+        if plan and plan.confidence >= threshold:
+            return False
+    if (cwd and toks[0] in ("ls", "dir") and rest and not re.search(r"[|&;<>`$*?]", line)
+            and not any(t.startswith("-") or os.path.exists(os.path.join(cwd, os.path.expanduser(t))) for t in rest)
+            and (take_order(Utterance(" ".join(rest), cwd))
+                 or re.search(r"\b(?:sort(?:ed)?|order(?:ed)?|by)\s+(?:the\s+)?(?:size|date|time|name|age|type|extension)s?\b", line))):
+        plan = interpret(line, cwd)          # "ls new first", "ls by size": ls's own -t/-S, in words
         if plan and plan.confidence >= threshold:
             return False
     if toks[0] == "reset" and rest and not any(t.startswith("-") for t in rest):
