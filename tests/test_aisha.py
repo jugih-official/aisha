@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import io
 import os
 import subprocess
 import sys
@@ -1949,3 +1950,82 @@ class TestUSB(LabTest):
         self.assertNotIn("mkfs", self.plan("format usb to ext4").command)
         self.assertIn("several USB drives", self.plan("format usb to ext4").rationale())
         self.assertEqual(self.cmd("format PHOTOS to ext4"), "sudo mkfs.ext4 -F /dev/sdc1")
+
+
+class TestLineEditor(LabTest):
+    """Gray predictions of file and folder names, and the editor's keys (through a pipe)."""
+
+    def setUp(self):
+        super().setUp()
+        for d in ["Documents", "Downloads", "docs", "my dir"]:
+            os.makedirs(os.path.join(self.lab, d), exist_ok=True)
+        for f in ["text one.txt", "text.md", ".secret"]:
+            open(os.path.join(self.lab, f), "w").close()
+
+    def preds(self, line):
+        got = aisha.path_predictions(line, self.lab)
+        return got[1] if got else []
+
+    def test_predictions(self):
+        self.assertEqual(self.preds("cd Do"), ["Documents/", "Downloads/"])
+        self.assertEqual(self.preds("ls Docum"), ["Documents/"])
+        self.assertEqual(self.preds("cp ./te"), ["./text\\ one.txt", "./text.md"])
+        self.assertEqual(self.preds("cd te"), [])                      # cd: folders only
+        self.assertEqual(self.preds("ls my"), ["my\\ dir/"])
+        self.assertEqual(self.preds("ls 'my"), ["'my dir/"])
+        self.assertEqual(self.preds("ls .se"), [".secret"])            # hidden only when asked for
+        self.assertNotIn(".secret", " ".join(self.preds("ls s")))
+        self.assertEqual(self.preds("Docum"), [])                      # the command word is no path
+        self.assertEqual(self.preds("ls Documents/"), [])              # nothing typed of the next name yet
+        self.assertEqual(self.preds("ls -l"), [])
+        self.assertEqual(self.preds("ls "), [])
+        self.assertEqual(self.preds("edit text.md && cat Docu"), ["Documents/"])
+        self.assertEqual(self.preds("ls docum"), ["Documents/"])       # case-insensitive when nothing else fits
+
+    def run_keys(self, keys, history=()):
+        r, w = os.pipe()
+        os.write(w, keys)
+        os.close(w)
+        out = io.StringIO()
+        ed = aisha.LineEditor(lambda: self.lab, lambda text, before: [], fd=r, out=out, width=80)
+        ed.rl = None
+        ed._hist = list(history)
+        try:
+            return ed.read_line("$ "), out.getvalue()
+        finally:
+            os.close(r)
+
+    def test_right_arrow_takes_the_prediction(self):
+        line, out = self.run_keys(b"cd Docum\x1b[C\r")
+        self.assertEqual(line, "cd Documents/")
+        self.assertIn("\x1b[2ments/", out)                             # shown in gray first
+
+    def test_tab_takes_the_prediction(self):
+        self.assertEqual(self.run_keys(b"cat ./text.\t\r")[0], "cat ./text.md ")
+
+    def test_down_goes_through_the_matches(self):
+        self.assertEqual(self.run_keys(b"cd Do\x1b[B\x1b[C\r")[0], "cd Downloads/")
+        self.assertEqual(self.run_keys(b"cd Do\x1b[B\x1b[B\t\r")[0], "cd Documents/")
+
+    def test_enter_runs_what_was_typed(self):
+        self.assertEqual(self.run_keys(b"cd Docum\r")[0], "cd Docum")
+
+    def test_up_is_history_without_several_matches(self):
+        self.assertEqual(self.run_keys(b"\x1b[A\r", history=["echo hi"])[0], "echo hi")
+        self.assertEqual(self.run_keys(b"ls Docum\x1b[A\r", history=["echo hi"])[0], "echo hi")
+        self.assertEqual(self.run_keys(b"cd Do\x10\r", history=["echo hi"])[0], "echo hi")   # Ctrl-P always
+
+    def test_editing_keys(self):
+        self.assertEqual(self.run_keys(b"echo abc\x1b[D\x1b[D\x7fX\r")[0], "echo Xbc")
+        self.assertEqual(self.run_keys(b"echo abc def\x17\r")[0], "echo abc ")
+        self.assertEqual(self.run_keys(b"echo abc\x01# \r")[0], "# echo abc")
+        self.assertEqual(self.run_keys("echo päivää\r".encode())[0], "echo päivää")
+
+    def test_ctrl_r_searches_history(self):
+        self.assertEqual(self.run_keys(b"\x12gre\r", history=["grep x f", "ls", "echo"])[0], "grep x f")
+
+    def test_ctrl_c_and_ctrl_d(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_keys(b"abc\x03")
+        with self.assertRaises(EOFError):
+            self.run_keys(b"\x04")

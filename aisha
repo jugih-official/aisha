@@ -50,7 +50,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass, field
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 NAME = "ai$ha"             # the shell's name as shown: ai shell hybrid alpha. The command stays `aisha`
 TAGLINE = "ai shell hybrid alpha"   # ($ in a command name would be read as a variable by every shell)
 
@@ -88,6 +88,7 @@ DEFAULTS = {
     "llm_server": "",                       # llama-server binary aisha starts on demand
     "llm_model_file": "",                   # .gguf model for llm_server
     "fix_hint": True,                       # after a bash line fails (exit 2, 126, 127): "?" asks what was meant
+    "line_editor": "aisha",                 # aisha: gray predictions of file names | readline: the plain prompt
 }
 ENV_KEYS = {
     "llm": "AISHA_LLM",
@@ -102,6 +103,7 @@ ENV_KEYS = {
     "llm_server": "AISHA_LLM_SERVER",
     "llm_model_file": "AISHA_LLM_MODEL_FILE",
     "fix_hint": "AISHA_FIX_HINT",
+    "line_editor": "AISHA_LINE_EDITOR",
 }
 
 
@@ -8199,6 +8201,486 @@ class Memory:
         os.replace(tmp, path)
 
 
+# ---- line editor: gray predictions of file and folder names -----------------------
+# Python's readline cannot draw text after the cursor or bind keys to Python, so the
+# interactive prompt has its own small editor. Typing part of a file or folder name
+# shows the rest in gray; Up/Down go through the other matches, Right or Tab takes it.
+
+ANSI_RX = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x01\x02]")
+DIR_ONLY_CMDS = {"cd", "pushd", "rmdir"}
+SHELL_SPECIAL = set(" \t\n\"'\\$`*?[]()<>|&;!{}#")
+CMD_SEPARATORS = (";", "|", "&", "(", "!")
+
+
+def text_width(s: str) -> int:
+    import unicodedata
+    w = 0
+    for ch in ANSI_RX.sub("", s):
+        if unicodedata.combining(ch) or ch in "\x00​":
+            continue
+        w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return w
+
+
+@dataclass
+class Word:
+    start: int          # index of the word in the line
+    raw: str            # as typed, with escapes and quotes
+    value: str          # unescaped
+    quote: str          # an open quote (' or "), or ""
+    first: bool         # the command word
+    cmd: str            # the command this word belongs to
+
+
+def current_word(line: str) -> Word | None:
+    """The word the line ends in, read the way bash splits words. None after a space."""
+    words: list = []               # [start, value, first]
+    cur = None
+    quote = ""
+    first_next = True
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:                                  # inside '...' or "..."
+            if ch == quote:
+                quote = ""
+            elif ch == "\\" and quote == '"' and i + 1 < len(line) and line[i + 1] in '"\\$`':
+                i += 1
+                cur[1] += line[i]
+            else:
+                cur[1] += ch
+        elif ch in " \t":
+            cur = None
+        elif ch in CMD_SEPARATORS:
+            cur = None
+            first_next = True
+        else:
+            if cur is None:
+                cur = [i, "", first_next]
+                first_next = False
+                words.append(cur)
+            if ch in "'\"":
+                quote = ch
+            elif ch == "\\" and i + 1 < len(line):
+                i += 1
+                cur[1] += line[i]
+            else:
+                cur[1] += ch
+        i += 1
+    if cur is None:
+        return None
+    start, value, first = cur
+    cmd = next((w[1] for w in reversed(words) if w[2]), "")
+    return Word(start, line[start:], value, quote, first, cmd)
+
+
+def shell_escape(s: str) -> str:
+    return "".join("\\" + c if c in SHELL_SPECIAL else c for c in s)
+
+
+def path_predictions(line: str, cwd: str, limit: int = 200) -> tuple[Word, list[str]] | None:
+    """For a line ending in part of a file or folder name: the word and every way to
+    finish it, as replacement text for the whole word (escaped as bash needs).
+    Folders first and end in "/"; after cd, pushd and rmdir only folders."""
+    w = current_word(line)
+    if not w or not w.value:
+        return None
+    val = w.value
+    if w.first and not val.startswith(("/", ".", "~")) and "/" not in val:
+        return None                                   # the command word: not a path
+    if val.startswith("-") or re.search(r"[$*?\[`]", val):
+        return None
+    exp = os.path.expanduser(val) if val.startswith("~") else val
+    d, prefix = os.path.split(exp)
+    if not prefix:
+        return None                                   # "repos/": nothing of the next name typed yet
+    base = d if os.path.isabs(d) else os.path.join(cwd, d)
+    try:
+        entries = list(os.scandir(base or cwd))
+    except OSError:
+        return None
+    hidden_ok = prefix.startswith(".")
+    def pick(fold: bool):
+        p = prefix.lower() if fold else prefix
+        return [e for e in entries if (e.name.lower() if fold else e.name).startswith(p)
+                and (hidden_ok or not e.name.startswith("."))]
+    found = pick(False) or pick(True)
+    dirs_only = w.cmd in DIR_ONLY_CMDS
+    rows = []
+    for e in found:
+        try:
+            isdir = e.is_dir()
+        except OSError:
+            isdir = False
+        if dirs_only and not isdir:
+            continue
+        name = e.name + ("/" if isdir else "")
+        if name == prefix:
+            continue
+        rows.append((not isdir, e.name.lower(), name))
+    rows.sort()
+    slash = w.raw.rfind("/")
+    keep = w.raw[:slash + 1] if slash >= 0 else (w.raw[:1] if w.raw[:1] in "'\"" else "")
+    out = []
+    for _, _, name in rows[:limit]:
+        tail = name if w.quote else shell_escape(name)
+        if w.quote and w.quote in name:
+            continue
+        out.append(keep + tail)
+    return (w, out) if out else None
+
+
+class LineEditor:
+    """Reads one line at the interactive prompt. Emacs keys as in bash; history in
+    readline's list (so the history file stays the same); Tab completes; Ctrl-R
+    searches history. A part of a file or folder name gets the rest in gray."""
+
+    def __init__(self, cwd_fn, complete_fn, fd: int | None = None, out=None, width: int | None = None):
+        self.cwd_fn, self.complete_fn = cwd_fn, complete_fn
+        self.fd = sys.stdin.fileno() if fd is None else fd
+        self.out = out or sys.stdout
+        self.fixed_width = width
+        self.kill = ""
+        try:
+            import readline
+            self.rl = readline
+        except ImportError:
+            self.rl = None
+            self._hist: list[str] = []
+
+    # -- history
+    def history(self) -> list[str]:
+        if not self.rl:
+            return self._hist
+        n = self.rl.get_current_history_length()
+        return [h for h in (self.rl.get_history_item(i) for i in range(1, n + 1)) if h is not None]
+
+    def add_history(self, line: str) -> None:
+        if not line.strip():
+            return
+        h = self.history()
+        if h and h[-1] == line:
+            return
+        if self.rl:
+            self.rl.add_history(line)
+        else:
+            self._hist.append(line)
+
+    # -- terminal
+    def width(self) -> int:
+        if self.fixed_width:
+            return self.fixed_width
+        try:
+            cols = os.get_terminal_size(self.fd).columns
+        except OSError:
+            cols = 0
+        return cols if cols >= 10 else 80          # 0 = size unknown
+
+    def write(self, s: str) -> None:
+        self.out.write(s)
+        self.out.flush()
+
+    def _byte(self, timeout: float | None = None) -> bytes:
+        import select
+        if timeout is not None:
+            r, _, _ = select.select([self.fd], [], [], timeout)
+            if not r:
+                return b""
+        b = os.read(self.fd, 1)
+        if not b:
+            raise EOFError
+        return b
+
+    def read_key(self) -> str:
+        b = self._byte()
+        if b == b"\x1b":
+            nxt = self._byte(0.05)
+            if not nxt:
+                return "esc"
+            if nxt in (b"[", b"O"):
+                seq = b""
+                while True:
+                    c = self._byte(0.05)
+                    if not c:
+                        break
+                    seq += c
+                    if 0x40 <= c[0] <= 0x7e:
+                        break
+                s = seq.decode(errors="replace")
+                return {"A": "up", "B": "down", "C": "right", "D": "left", "H": "home", "F": "end",
+                        "1~": "home", "7~": "home", "4~": "end", "8~": "end", "3~": "delete",
+                        "1;5C": "word-right", "1;5D": "word-left", "1;3C": "word-right", "1;3D": "word-left",
+                        "Z": "shift-tab", "200~": "", "201~": ""}.get(s, "")
+            return {"b": "word-left", "f": "word-right", "d": "kill-word", "\x7f": "kill-word-back",
+                    "\x08": "kill-word-back", ".": "last-arg"}.get(nxt.decode(errors="replace"), "")
+        if b[0] >= 0x80:                      # UTF-8: the rest of the character
+            n = 2 if b[0] >= 0xc0 else 1
+            n = 3 if b[0] >= 0xe0 else n
+            n = 4 if b[0] >= 0xf0 else n
+            for _ in range(n - 1):
+                b += self._byte(0.05)
+        return b.decode(errors="replace")
+
+    # -- the line
+    def read_line(self, prompt: str) -> str:
+        raw_mode = os.isatty(self.fd)
+        old = None
+        if raw_mode:
+            old = termios.tcgetattr(self.fd)
+            new = termios.tcgetattr(self.fd)
+            new[0] &= ~(termios.IXON | termios.ICRNL | termios.INLCR)
+            new[3] &= ~(termios.ICANON | termios.ECHO | termios.ISIG | termios.IEXTEN)
+            new[6][termios.VMIN], new[6][termios.VTIME] = 1, 0
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, new)
+        try:
+            return self._edit(prompt.replace("\x01", "").replace("\x02", ""))
+        finally:
+            if old is not None:
+                termios.tcsetattr(self.fd, termios.TCSADRAIN, old)
+
+    def _edit(self, prompt: str) -> str:
+        self.prompt, self.buf, self.pos = prompt, "", 0
+        self.rows = 0                        # rows from the prompt's first row to the cursor
+        hist = self.history()
+        self.hist_i, self.saved = len(hist), ""
+        self.nav = False                     # browsing history: no predictions until an edit
+        self.pred_for, self.pred, self.pi = None, [], 0
+        self.tabbed = False
+        self.search = None                   # Ctrl-R: (query, index of the match)
+        self.render()
+        while True:
+            key = self.read_key()
+            done = self.dispatch(key, hist)
+            if done is not None:
+                return done
+            self.render()
+
+    def predictions(self) -> tuple[Word, list[str]] | None:
+        if self.nav or self.search is not None or self.pos != len(self.buf) or not self.buf.strip():
+            return None
+        if self.pred_for != self.buf:
+            got = path_predictions(self.buf, self.cwd_fn())
+            self.pred_for, self.pi = self.buf, 0
+            self.pred = got if got else []
+        return self.pred or None
+
+    def ghost(self) -> tuple[str, str]:
+        p = self.predictions()
+        if not p:
+            return "", ""
+        w, cands = p
+        new = cands[self.pi % len(cands)]
+        tail = new[len(w.raw):] if len(new) >= len(w.raw) else ""
+        count = f"  [{self.pi % len(cands) + 1}/{len(cands)}]" if len(cands) > 1 else ""
+        return tail, count
+
+    def render(self, final: bool = False) -> None:
+        cols = self.width()
+        if self.search is not None:
+            q, idx = self.search
+            hist = self.history()
+            shown = hist[idx] if idx is not None and 0 <= idx < len(hist) else ""
+            head = f"(search)`{q}': "
+            text, cur_text, tail = shown, head + q, ""
+            line = head + shown
+            cur_w = text_width(head) + text_width(shown)
+        else:
+            tail, count = ("", "") if final else self.ghost()
+            gray = f"\x1b[2m{tail}{count}\x1b[0m" if (tail or count) else ""
+            line = self.prompt + self.buf + gray
+            cur_w = text_width(self.prompt) + text_width(self.buf[:self.pos])
+        end_w = text_width(line)
+        out = (f"\x1b[{self.rows}A" if self.rows else "") + "\r\x1b[J" + line
+        if end_w and end_w % cols == 0:
+            out += "\r\n"
+        end_row = end_w // cols
+        cur_row, cur_col = divmod(cur_w, cols)
+        if end_row > cur_row:
+            out += f"\x1b[{end_row - cur_row}A"
+        out += "\r" + (f"\x1b[{cur_col}C" if cur_col else "")
+        self.rows = cur_row
+        self.write(out)
+
+    def finish(self) -> None:
+        self.pos = len(self.buf)
+        self.render(final=True)
+
+    def accept_prediction(self, tab: bool) -> bool:
+        p = self.predictions()
+        if not p:
+            return False
+        w, cands = p
+        new = cands[self.pi % len(cands)]
+        self.buf = self.buf[:w.start] + new
+        if tab and not new.endswith("/") and not w.quote:
+            self.buf += " "
+        self.pos = len(self.buf)
+        self.pred_for = None
+        return True
+
+    def complete(self) -> None:
+        w = current_word(self.buf[:self.pos])
+        text = w.raw if w else ""
+        start = w.start if w else self.pos
+        before = self.buf[:start]
+        matches = self.complete_fn(w.value if w else "", before)
+        if not (w and w.quote):
+            matches = [shell_escape(m) for m in matches]
+        if not matches:
+            self.write("\a")
+            return
+        if len(matches) == 1:
+            m = matches[0]
+            ins = m + ("" if m.endswith("/") else " ")
+        else:
+            ins = os.path.commonprefix(matches)
+            if len(ins) <= len(text):
+                if self.tabbed:
+                    self.finish()
+                    self.write("\r\n" + "  ".join(matches[:200]) + ("  …" if len(matches) > 200 else "") + "\r\n")
+                    self.rows = 0
+                self.tabbed = True
+                return
+        self.buf = before + ins + self.buf[self.pos:]
+        self.pos = len(before + ins)
+
+    def dispatch(self, key: str, hist: list[str]) -> str | None:
+        if self.search is not None:
+            return self.search_key(key, hist)
+        tabbed, self.tabbed = self.tabbed, False
+        b, p = self.buf, self.pos
+        if key in ("\r", "\n"):
+            self.finish()
+            self.write("\r\n")
+            self.add_history(self.buf)
+            return self.buf
+        if key == "\x03":                                   # Ctrl-C
+            self.finish()
+            raise KeyboardInterrupt
+        if key == "\x04":                                   # Ctrl-D
+            if not b:
+                raise EOFError
+            key = "delete"
+        if key in ("up", "down") and not self.nav:
+            pr = self.predictions()
+            if pr and len(pr[1]) > 1:
+                self.pi += 1 if key == "down" else -1
+                return None
+        if key in ("up", "\x10", "down", "\x0e"):           # history: arrows, Ctrl-P, Ctrl-N
+            older = key in ("up", "\x10")
+            if self.hist_i == len(hist):
+                self.saved = b
+            i = self.hist_i + (-1 if older else 1)
+            if 0 <= i <= len(hist):
+                self.hist_i = i
+                self.buf = hist[i] if i < len(hist) else self.saved
+                self.pos = len(self.buf)
+                self.nav = i < len(hist)
+            return None
+        self.nav = False
+        if key == "\t":
+            if not self.accept_prediction(tab=True):
+                self.tabbed = tabbed
+                self.complete()
+            return None
+        if key in ("right", "\x06"):
+            if p == len(b):
+                self.accept_prediction(tab=False)
+            else:
+                self.pos += 1
+        elif key in ("left", "\x02"):
+            self.pos = max(0, p - 1)
+        elif key in ("home", "\x01"):
+            self.pos = 0
+        elif key in ("end", "\x05"):
+            if p == len(b):
+                self.accept_prediction(tab=False)
+            self.pos = len(self.buf)
+        elif key in ("\x7f", "\x08"):
+            if p:
+                self.buf, self.pos = b[:p - 1] + b[p:], p - 1
+        elif key == "delete":
+            self.buf = b[:p] + b[p + 1:]
+        elif key == "\x15":                                 # Ctrl-U
+            self.kill, self.buf, self.pos = b[:p], b[p:], 0
+        elif key == "\x0b":                                 # Ctrl-K
+            self.kill, self.buf = b[p:], b[:p]
+        elif key in ("\x17", "kill-word-back"):             # Ctrl-W, Alt-Backspace
+            q = p
+            while q and b[q - 1] in " \t":
+                q -= 1
+            while q and b[q - 1] not in " \t" + ("/" if key == "kill-word-back" else ""):
+                q -= 1
+            self.kill, self.buf, self.pos = b[q:p], b[:q] + b[p:], q
+        elif key == "kill-word":
+            q = p
+            while q < len(b) and not b[q].isalnum():
+                q += 1
+            while q < len(b) and b[q].isalnum():
+                q += 1
+            self.kill, self.buf = b[p:q], b[:p] + b[q:]
+        elif key == "\x19":                                 # Ctrl-Y
+            self.buf, self.pos = b[:p] + self.kill + b[p:], p + len(self.kill)
+        elif key == "word-left":
+            q = p
+            while q and not b[q - 1].isalnum():
+                q -= 1
+            while q and b[q - 1].isalnum():
+                q -= 1
+            self.pos = q
+        elif key == "word-right":
+            q = p
+            while q < len(b) and not b[q].isalnum():
+                q += 1
+            while q < len(b) and b[q].isalnum():
+                q += 1
+            self.pos = q
+        elif key == "last-arg":                              # Alt-.
+            prev = hist[-1].split() if hist else []
+            if prev:
+                self.buf, self.pos = b[:p] + prev[-1] + b[p:], p + len(prev[-1])
+        elif key == "\x0c":                                 # Ctrl-L
+            self.write("\x1b[H\x1b[2J")
+            self.rows = 0
+        elif key == "\x12":                                 # Ctrl-R
+            self.search = ("", None)
+        elif len(key) == 1 and (key >= " " or key == "\t") and key != "\x7f" or len(key) > 1 and key not in (
+                "up", "down", "left", "right", "home", "end", "delete", "esc", "shift-tab", "word-left",
+                "word-right", "kill-word", "kill-word-back", "last-arg", ""):
+            self.buf, self.pos = b[:p] + key + b[p:], p + len(key)
+        return None
+
+    def search_key(self, key: str, hist: list[str]) -> str | None:
+        q, idx = self.search
+        def find(query: str, below: int) -> int | None:
+            for i in range(min(below, len(hist)) - 1, -1, -1):
+                if query and query in hist[i]:
+                    return i
+            return None
+        if key == "\x12":                                   # Ctrl-R again: older
+            self.search = (q, find(q, idx if idx is not None else len(hist)) or idx)
+            return None
+        if key in ("\x07", "\x03", "esc"):                   # Ctrl-G, Ctrl-C, Esc: back, line unchanged
+            self.search = None
+            return None
+        if key in ("\x7f", "\x08"):
+            q = q[:-1]
+            self.search = (q, find(q, len(hist)))
+            return None
+        if len(key) == 1 and key >= " ":
+            q += key
+            self.search = (q, find(q, len(hist) if idx is None else idx + 1))
+            return None
+        if idx is not None:                                 # anything else: take the match
+            self.buf = hist[idx]
+            self.pos = len(self.buf)
+            self.hist_i = idx
+        self.search = None
+        if key in ("\r", "\n"):
+            return self.dispatch(key, hist)
+        return None
+
+
 # ---- the shell --------------------------------------------------------------------
 
 HELP = """ai$ha: bash commands, or requests in plain words. Example requests:
@@ -8222,7 +8704,9 @@ Other       what time is it in tokyo · what date is it 30 days from now · set 
             remind me to stretch in 20 minutes · generate a password · weather in helsinki
             how do I delete empty folders   (command shown, nothing run)
 
-Shell features: pipes, loops, aliases, functions, Ctrl-Z/jobs/fg/bg, Tab completion.
+Shell features: pipes, loops, aliases, functions, Ctrl-Z/jobs/fg/bg, Tab completion, Ctrl-R.
+Gray predictions: part of a file or folder name shows the rest in gray; Right or Tab takes it,
+Up/Down go through several matches (Ctrl-P/Ctrl-N: history).
 
 aisha commands:
   !<command>         plain bash, no rules         ?<request>         direct LLM query
@@ -9015,11 +9499,15 @@ class Shell:
         if self.cfg["banner"]:
             llm = f"; hybrid model: {self.llm.brief}" if self.llm.enabled else ""
             say(dim(f"{NAME} {VERSION} ({TAGLINE}) — 'help' for examples{llm}"))
+        editor = None
+        if (str(self.cfg.get("line_editor", "aisha")).lower() != "readline" and self.tty is not None
+                and sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb"):
+            editor = LineEditor(lambda: self.cwd, lambda text, before: self._completions(text, before))
         code = None
         while code is None:
             self.reap()
             try:
-                line = input(self.prompt())
+                line = editor.read_line(self.prompt()) if editor else input(self.prompt())
             except EOFError:
                 say()
                 break
@@ -9054,12 +9542,13 @@ class Shell:
             self._matches = self._completions(text)
         return self._matches[state] if state < len(self._matches) else None
 
-    def _completions(self, text: str) -> list[str]:
-        try:
-            import readline
-            before = readline.get_line_buffer()[:readline.get_begidx()]
-        except (ImportError, AttributeError):
-            before = ""
+    def _completions(self, text: str, before: str | None = None) -> list[str]:
+        if before is None:
+            try:
+                import readline
+                before = readline.get_line_buffer()[:readline.get_begidx()]
+            except (ImportError, AttributeError):
+                before = ""
         first_word = not before.strip() or re.search(r"(?:\|\||&&|[|;&!(])\s*$", before)
         if first_word and not text.startswith(("/", ".", "~")) and "/" not in text:
             return sorted(n for n in self._command_names() if n.startswith(text))[:300]
@@ -9475,7 +9964,9 @@ def doctor() -> int:
     try:
         import readline
         backend = "libedit" if "libedit" in (readline.__doc__ or "") else "GNU readline"
-        line(True, f"line editing: {backend}")
+        mode = "aisha's editor with gray predictions" if str(load_config().get("line_editor", "aisha")).lower() != "readline" \
+            else "readline prompt"
+        line(True, f"line editing: {mode}; history through {backend}")
     except ImportError:
         line(None, "line editing: none", "no history or Tab completion")
     say(bold("tools"))

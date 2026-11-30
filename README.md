@@ -306,8 +306,18 @@ On minimal systems, missing tools are replaced by Python's standard library or
 - Job control: Ctrl-Z, `jobs`, `fg`, `bg`, `cmd &`, `kill %N`.
 - On terminal close or `kill`, the signal is passed to the running command,
   jobs are hung up, the model is stopped and history is saved.
-- Tab completion for commands and paths. History is kept in
-  `~/.config/aisha/history`.
+- Gray predictions of file and folder names: after `cd repos/ais`,
+  `ls Docum` or `cp ./text`, the rest of the name appears in gray. Right
+  arrow or Tab takes it (Tab adds a space after a file), Enter runs only what
+  was typed. With several matches, a counter such as `[1/3]` follows and
+  Up/Down go through them; otherwise Up/Down browse history, and Ctrl-P/Ctrl-N
+  always do. Folders come first and end in `/`; after `cd`, `pushd` and
+  `rmdir` only folders are offered; hidden names only once a `.` is typed;
+  names with spaces are escaped as bash needs.
+- Tab completion for commands and paths, Ctrl-R history search and the usual
+  Emacs keys (Ctrl-A/E/U/K/W/Y/L, Alt-B/F/D/.). History is kept in
+  `~/.config/aisha/history`. `"line_editor": "readline"` (or
+  `AISHA_LINE_EDITOR=readline`) uses the plain readline prompt instead.
 - `aisha -c '…'`, `aisha script.sh` and scripts on stdin are run in plain
   bash, so aisha is usable as a login shell (`chsh -s /usr/bin/aisha` after
   installation of the Debian package, which registers it in `/etc/shells`).
@@ -399,6 +409,7 @@ Settings are read from `~/.config/aisha/config.json` or the environment:
 | `prompt_git` | `AISHA_PROMPT_GIT` | `false` (`true` shows `git:branch` in the prompt) |
 | `banner` | `AISHA_BANNER` | `true` (`false` hides the greeting) |
 | `fix_hint` | `AISHA_FIX_HINT` | `true` (`false`: no "?" hint after a failed bash line) |
+| `line_editor` | `AISHA_LINE_EDITOR` | `aisha` (gray predictions of file names; `readline`: the plain prompt) |
 
 ## Installation
 

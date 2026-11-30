@@ -1,4 +1,4 @@
-.TH AISHA 1 "November 2026" "aisha 0.15.0" "User Commands"
+.TH AISHA 1 "November 2026" "aisha 0.16.0" "User Commands"
 .SH NAME
 aisha \- ai$ha (ai shell hybrid alpha), a bash-compatible shell with plain-language requests
 .SH SYNOPSIS
@@ -45,7 +45,12 @@ aliases and functions persist between lines; Ctrl-Z,
 .B bg
 and
 .I "cmd &"
-work; Tab completion covers commands and paths.
+work; Tab completion covers commands and paths; Ctrl-R searches history.
+.PP
+Part of a file or folder name shows the rest in gray; Right arrow or Tab takes
+it, Enter runs only what was typed. With several matches, Up and Down go
+through them (Ctrl-P and Ctrl-N always browse history). After cd, pushd and
+rmdir only folders are offered.
 .B "aisha \-c"
 and scripts are run in plain bash, so aisha is usable as a login shell.
 .PP
@@ -141,6 +146,9 @@ confidence below which the rules defer to the LLM (default 0.7)
 .TP
 .B AISHA_FIX_HINT
 false: no hint after a failed bash line
+.TP
+.B AISHA_LINE_EDITOR
+readline: the plain prompt, without gray predictions
 .TP
 .B AISHA_CONFIRM
 llm (default), always, or destructive
