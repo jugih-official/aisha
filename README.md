@@ -13,21 +13,21 @@ rules are unsure.
 
 ```
 $ aisha
-aisha ~/lab $ find recursively files older that 2 months from this folder
+ai$ha ~/lab $ find recursively files older that 2 months from this folder
 ↳ find . -path '*/.git' -prune -o -type f -mtime +60 -print
 ./run1/old-results.csv
 
-aisha ~/lab $ why
+ai$ha ~/lab $ why
 → find · here and subfolders · modified older than 2 months (60 days)
 $ find . -path '*/.git' -prune -o -type f -mtime +60 -print
 
-aisha ~/lab $ edit logs.txt with micro
+ai$ha ~/lab $ edit logs.txt with micro
 ↳ micro logs.txt
 
-aisha ~/lab $ git status                  # bash commands are passed to bash unchanged
-aisha ~/lab $ delete all .tmp files
+ai$ha ~/lab $ git status                  # bash commands are passed to bash unchanged
+ai$ha ~/lab $ delete all .tmp files
 → delete · here and subfolders · type: .tmp
-$ find . -type f -iname '*.tmp' -not -path '*/.git/*' -delete
+$ find . -mindepth 1 -type f -iname '*.tmp' -not -path '*/.git/*' -delete
 1 match:
   ./old.tmp
 ! this deletes or changes things
@@ -186,7 +186,7 @@ About 240 kinds of request are handled without a model:
 
   | Input | Command (NetworkManager) |
   |---|---|
-  | `set ip 192.168.20.1/24 to interface eno1` | `nmcli connection modify <eno1's connection> ipv4.method manual ipv4.addresses 192.168.20.1/24 && nmcli connection up …` |
+  | `set ip 192.168.20.1/24 to interface eno1` | `con="$(nmcli -g GENERAL.CONNECTION device show eno1)" && nmcli connection modify "$con" ipv4.method manual ipv4.addresses 192.168.20.1/24 && nmcli connection up …` |
   | `give the wifi interface 10.0.0.5/24 with gateway 10.0.0.1` | the same for `wlp3s0`, plus `ipv4.gateway 10.0.0.1` |
   | `set dhcp off on 192.168.20.1` | the interface holding 192.168.20.1 becomes static at that address |
   | `use dhcp on eno1` | `… ipv4.method auto …` |
@@ -293,7 +293,7 @@ leave to the model.
 | `find duplicate files` | `find … -print0 \| xargs -0 -r md5sum \| sort \| uniq -w32 --all-repeated=separate` |
 | `rename all .jpeg files to .jpg` | `for f in *.jpeg; do mv -i -- "$f" "${f%.jpeg}.jpg"; done` (preview, `[y/N]`) |
 | `what's using all my memory` | `ps aux --sort=-%mem \| head -n 11` |
-| `replace "foo bar" with "baz" in all python files` | `find … -iname '*.py' -exec grep -IqiF -e 'foo bar' {} \; -exec sed -i 's/foo bar/baz/g' {} +` (preview, `[y/N]`) |
+| `replace "foo bar" with "baz" in all python files` | `find … -iname '*.py' -exec grep -qF -- 'foo bar' {} \; -exec sed -i 's/foo bar/baz/g' -- {} +` (preview, `[y/N]`) |
 | `find all files except python files` | `find … -type f -not -iname '*.py' -print` |
 
 On minimal systems, missing tools are replaced by Python's standard library or
