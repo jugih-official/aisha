@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import re
 import shutil
 import unittest
@@ -658,8 +659,13 @@ class TestRuntime(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
+        # never the user's real data folder, and no real aisha windows keeping a fake server alive
+        self._saved = (aisha.DATA_DIR, aisha.other_aishas)
+        aisha.DATA_DIR = os.path.join(self.dir, "data")
+        aisha.other_aishas = lambda: []
 
     def tearDown(self):
+        aisha.DATA_DIR, aisha.other_aishas = self._saved
         self.tmp.cleanup()
 
     def test_pick_llama_asset(self):
@@ -828,6 +834,29 @@ class TestRuntime(unittest.TestCase):
         finally:
             llm.runtime.stop()
         self.assertFalse(llm.runtime.running())
+        self.assertFalse(any(server in aisha._cmdline(int(p)) for p in os.listdir("/proc") if p.isdigit()))
+
+    def test_stop_if_last_finds_the_server_without_a_pid_file(self):
+        server = os.path.join(self.dir, "llama-server")
+        with open(server, "w") as f:
+            f.write(FAKE_SERVER.replace("/usr/bin/env python3", sys.executable))
+        os.chmod(server, 0o755)
+        model = os.path.join(self.dir, "m.gguf")
+        open(model, "w").close()
+        port = free_port()
+        proc = subprocess.Popen([server, "-m", model, "--host", "127.0.0.1", "--port", str(port), "-c", "4096"])
+        try:
+            time.sleep(0.3)
+            cfg = dict(aisha.DEFAULTS, llm_url=f"http://127.0.0.1:{port}/v1", llm_server=server, llm_model_file=model)
+            rt = aisha.LLM(cfg).runtime
+            with open(rt.pid_file if os.path.isdir(os.path.dirname(rt.pid_file)) else os.devnull, "w") as f:
+                f.write("1")                                     # a stale pid file
+            rt.stop_if_last()
+            proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
     def test_local_urls_skip_proxies(self):
         self.assertTrue(aisha.is_local_url("http://127.0.0.1:11434/v1"))
@@ -1771,8 +1800,13 @@ class TestRuntimeSources(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
+        # never the user's real data folder, and no real aisha windows keeping a fake server alive
+        self._saved = (aisha.DATA_DIR, aisha.other_aishas)
+        aisha.DATA_DIR = os.path.join(self.dir, "data")
+        aisha.other_aishas = lambda: []
 
     def tearDown(self):
+        aisha.DATA_DIR, aisha.other_aishas = self._saved
         self.tmp.cleanup()
 
     def test_asset_names_old_and_new(self):

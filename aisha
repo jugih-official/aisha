@@ -50,7 +50,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass, field
 
-VERSION = "0.16.0"
+VERSION = "0.16.1"
 NAME = "ai$ha"             # the shell's name as shown: ai shell hybrid alpha. The command stays `aisha`
 TAGLINE = "ai shell hybrid alpha"   # ($ in a command name would be read as a variable by every shell)
 
@@ -7804,12 +7804,28 @@ class Runtime:
         if self.running() or other_aishas():
             return
         pid = self._read_pid()
-        if pid and _cmdline(pid).find(os.path.basename(self.cfg.get("llm_model_file") or "\0")) >= 0:
+        if not (pid and self._is_ours(pid)):
+            pid = self._find_ours()             # the pid file can be stale: look the server up
+        if pid:
             try:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
         self._write_pid(None)
+
+    def _is_ours(self, pid: int) -> bool:
+        """The configured model server: its model file and its port on the command line."""
+        model = self.cfg.get("llm_model_file") or ""
+        port = urllib.parse.urlsplit(self.cfg.get("llm_url") or "").port
+        cmd = _cmdline(pid)
+        return bool(model) and model in cmd and (port is None or f"--port {port}" in cmd)
+
+    def _find_ours(self) -> int | None:
+        try:
+            pids = [int(p) for p in os.listdir("/proc") if p.isdigit()]
+        except OSError:
+            return None
+        return next((p for p in pids if p != os.getpid() and self._is_ours(p)), None)
 
     @property
     def pid_file(self) -> str:
