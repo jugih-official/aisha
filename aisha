@@ -50,7 +50,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass, field
 
-VERSION = "0.18.0"
+VERSION = "0.18.1"
 NAME = "ai$ha"             # the shell's name as shown: ai shell hybrid alpha. The command stays `aisha`
 TAGLINE = "ai shell hybrid alpha"   # ($ in a command name would be read as a variable by every shell)
 
@@ -663,7 +663,9 @@ def time_args(n, unit: str, sign: str) -> list[str]:
         return ["-mmin", f"{sign}{max(1, round(n * 60))}"]
     days = n * {"d": 1, "w": 7, "m": 30, "y": 365}[unit[0]]
     if float(days).is_integer():
-        return ["-mtime", f"{sign}{int(days)}"]
+        # find counts whole days and rounds down: -mtime +1 is 2 days or more, so
+        # "older than N days" is +(N-1); "within the last N days" is -N as it is
+        return ["-mtime", f"+{int(days) - 1}" if sign == "+" else f"{sign}{int(days)}"]
     return ["-mmin", f"{sign}{round(days * 1440)}"]   # 2.5 months is not 2 months
 
 
@@ -717,7 +719,8 @@ def take_time(u: Utterance, spec: FindSpec) -> None:
             n, unit = num(m.group(1), 1), m.group(2)
             spec.time = time_args(n, unit, sign)
             what = "within the last" if sign == "-" else "older than"
-            days = (f" ({spec.time[1].lstrip('+-')} days)" if spec.time[0] == "-mtime" and unit[0] in "wmy"
+            n_days = (n or 1) * {"d": 1, "w": 7, "m": 30, "y": 365}.get(unit.lower()[0], 0)
+            days = (f" ({int(n_days)} days)" if spec.time[0] == "-mtime" and unit[0] in "wmy"
                     and not unit.startswith("min") else "")
             spec.why.append(f"modified {what} {m.group(1) or 1} {unit}{days}")
             return
@@ -727,7 +730,7 @@ def take_time(u: Utterance, spec: FindSpec) -> None:
         spec.why.append(f"modified this {m.group(1)}")
         return
     if u.take(r"\bold\b"):
-        spec.time = ["-mtime", "+30"]
+        spec.time = ["-mtime", "+29"]
         spec.why.append("old = not modified in 30+ days")
 
 

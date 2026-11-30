@@ -27,9 +27,9 @@ find empty files	-type f ;; -empty
 find files modified in the last hour	-mmin -60
 find files changed in the last 10 minutes	-mmin -10
 find files modified this week	-mtime -7
-find files older than 30 days	-mtime +30
-find files older than a year	-mtime +365
-find recursively files older that 2 months from this folder	-mtime +60
+find files older than 30 days	-mtime +29
+find files older than a year	-mtime +364
+find recursively files older that 2 months from this folder	-mtime +59
 find recently modified files	sort -r
 find all images	-iname '*.jpg'
 find log files larger than 50mb	-iname '*.log' ;; -size +50M
@@ -82,8 +82,8 @@ rename README.md to readme.txt	mv -i -- README.md readme.txt
 delete old.tmp	rm -- old.tmp
 remove the src folder	rm -r -- src
 delete all empty folders	-type d ;; -empty ;; -delete
-delete files older than 2 months	-mtime +60 ;; -delete
-find logs older than 2 months and move them to archive	-mtime +60 ;; -exec mv -i -t archive
+delete files older than 2 months	-mtime +59 ;; -delete
+find logs older than 2 months and move them to archive	-mtime +59 ;; -exec mv -i -t archive
 make a folder called test	mkdir -p -- test
 create directories a, b and c	mkdir -p -- a b c
 create an empty file notes.md	touch -- notes.md
@@ -172,7 +172,7 @@ find files smaller than 10 kb	-size -10240c
 find files between 1mb and 10mb	-size +1M ;; -size -10485760c
 show pdfs modified yesterday	*.pdf ;; -mtime 1
 find files I changed today	-daystart -mtime 0
-delete all log files older than 7 days	*.log ;; -mtime +7 ;; -delete
+delete all log files older than 7 days	*.log ;; -mtime +6 ;; -delete
 remove all .pyc files	*.pyc ;; -delete
 copy all pdfs to docs	cp -i -- *.pdf docs
 make a directory named projects	mkdir -p -- projects
@@ -244,8 +244,8 @@ search for a package called htop	search htop
 how do i check disk space	df -h
 
 # -- negation and exclusion
-don't delete anything, just show me old files	-mtime +30 ;; -print
-list old files but do not remove them	-mtime +30
+don't delete anything, just show me old files	-mtime +29 ;; -print
+list old files but do not remove them	-mtime +29
 find big files without deleting them	sort -nr
 find tmp files, don't remove them	*.tmp ;; -print
 find all files except python files	-not ;; *.py
@@ -290,8 +290,8 @@ how many images are in this folder	*.jpg ;; wc -l ;; -maxdepth 1
 find hidden files bigger than 1mb	-name '.*' ;; -size +1M
 list files modified in the last 30 minutes	-mmin -30
 find scripts that are executable	-executable
-delete pdfs older than a year in my downloads	~/Downloads ;; *.pdf ;; -mtime +365 ;; -delete
-move all csv files older than a week to archive	*.csv ;; -mtime +7 ;; mv
+delete pdfs older than a year in my downloads	~/Downloads ;; *.pdf ;; -mtime +364 ;; -delete
+move all csv files older than a week to archive	*.csv ;; -mtime +6 ;; mv
 
 # -- home spellings and folders that are not there
 list files in ~home	ls -lh -- ~
@@ -581,7 +581,7 @@ full path of report.pdf	realpath
 add notes.txt to backup.zip	zip -j backup.zip
 change all tabs to spaces in run.sh	\t ;; run.sh
 create a password protected zip of report.pdf	zip -e
-move all pdfs older than a week to the trash	gio trash || trash-put || Trash ;; -mtime +7
+move all pdfs older than a week to the trash	gio trash || trash-put || Trash ;; -mtime +6
 extract only README.md from data.tar.gz	data.tar.gz README.md
 delete line 3 from logs.txt	sed -i '3d'
 delete the first line of people.csv	sed -i '1d'
@@ -729,7 +729,7 @@ convert tabs to spaces in run.sh	\t ;; run.sh
 replace tabs with spaces in run.sh	\t ;; run.sh
 zip report.pdf with a password	zip -e
 make an encrypted zip of report.pdf	zip -e
-trash pdfs older than 7 days	gio trash || trash-put || Trash ;; -mtime +7
+trash pdfs older than 7 days	gio trash || trash-put || Trash ;; -mtime +6
 get README.md out of data.tar.gz	data.tar.gz README.md
 unpack just README.md from data.tar.gz	data.tar.gz README.md
 remove line 3 of logs.txt	sed -i '3d'

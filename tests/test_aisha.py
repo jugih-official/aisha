@@ -147,7 +147,7 @@ class TestRules(LabTest):
         self.assertIn("-size -1536c", cmd)
         self.assertIn("-type d -empty", self.cmd("find empty folders"))
         self.assertIn("-daystart -mtime 0", self.cmd("find files modified today"))
-        self.assertIn("-mtime +7", self.cmd("find files older than a week"))
+        self.assertIn("-mtime +6", self.cmd("find files older than a week"))
 
     def test_sorting(self):
         cmd = self.cmd("find big files")
@@ -307,7 +307,7 @@ class TestEverydayPhrases(LabTest):
                        "find 2 month old files",
                        "find recursivly files oldr than 2 months"]:
             cmd = self.cmd(phrase)
-            self.assertIn("-mtime +60", cmd, phrase)
+            self.assertIn("-mtime +59", cmd, phrase)
             self.assertEqual(self.run_cmd(cmd), ["./run1/shopping.txt"], phrase)
 
     def test_edit_default_editor(self):
@@ -339,7 +339,7 @@ class TestEverydayPhrases(LabTest):
     def test_find_then_delete(self):
         p = self.plan("find files older than 2 months and delete them")
         self.assertEqual(p.intent, "delete")
-        self.assertIn("-mtime +60", p.command)
+        self.assertIn("-mtime +59", p.command)
         self.assertIn("-delete", p.command)
         self.assertTrue(p.destructive)
 
@@ -1235,8 +1235,8 @@ class TestRuleReview(LabTest):
 
     def test_negated_filters(self):
         cases = {
-            "delete files that haven't been modified in the last 30 days": "-mtime +30",
-            "delete files not modified in the last week": "-mtime +7",
+            "delete files that haven't been modified in the last 30 days": "-mtime +29",
+            "delete files not modified in the last week": "-mtime +6",
             "delete files that are not hidden": "-not -name '.*'",
             "delete files no bigger than 1kb": "-size -1025c",
             "delete logs no more than a week old": "-mtime -7",
@@ -1307,7 +1307,7 @@ class TestRuleReview(LabTest):
         self.assertNotIn("qlit", (self.plan("rename README.md to old README.md") or aisha.Plan("", "")).command)
 
     def test_fractional_times(self):
-        self.assertIn("-mtime +75", self.sure("find files older than 2.5 months").command)
+        self.assertIn("-mtime +74", self.sure("find files older than 2.5 months").command)
         self.assertIn("-mmin +15120", self.sure("find files older than 1.5 weeks").command)
         self.assertIn("-mmin -90", self.sure("find files changed in the last 1.5 hours").command)
 
@@ -2022,6 +2022,23 @@ class TestUSB(LabTest):
         self.assertNotIn("mkfs", self.plan("format usb to ext4").command)
         self.assertIn("several USB drives", self.plan("format usb to ext4").rationale())
         self.assertEqual(self.cmd("format PHOTOS to ext4"), "sudo mkfs.ext4 -F /dev/sdc1")
+
+
+class TestOlderThanDays(LabTest):
+    """find counts whole days and rounds down: "older than N days" must be -mtime +(N-1)."""
+
+    def test_older_than_finds_files_by_real_age(self):
+        now = time.time()
+        for name, hours in (("h30.txt", 30), ("h50.txt", 50), ("h2.txt", 2)):
+            path = os.path.join(self.lab, name)
+            open(path, "w").close()
+            os.utime(path, (now - hours * 3600, now - hours * 3600))
+        def found(request):
+            out = subprocess.run(["bash", "-c", self.cmd(request)], cwd=self.lab, capture_output=True, text=True).stdout
+            return sorted(os.path.basename(l) for l in out.split() if l.startswith(("./h", "h")))
+        self.assertEqual(found("list files older than 1 day"), ["h30.txt", "h50.txt"])
+        self.assertEqual(found("list files older than 2 days"), ["h50.txt"])
+        self.assertEqual(found("list files changed in the last 1 day"), ["h2.txt"])
 
 
 class TestLineEditor(LabTest):

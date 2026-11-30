@@ -19,7 +19,7 @@ ai$ha ~/lab $ find recursively files older that 2 months from this folder
 
 ai$ha ~/lab $ why
 find: in this folder and its subfolders, changed more than 2 months ago
-$ find . -path '*/.git' -prune -o -type f -mtime +60 -print
+$ find . -path '*/.git' -prune -o -type f -mtime +59 -print
 
 ai$ha ~/lab $ edit logs.txt with micro
 ↳ edit: logs.txt, with micro
@@ -285,8 +285,8 @@ leave to the model.
 
 | Input | Command |
 |---|---|
-| `find recursively files older that 2 months from this folder` | `find . … -type f -mtime +60 -print` |
-| `find logs older than 2 months and move them to archive` | `mkdir -p -- archive && find . … -iname '*.log' -mtime +60 … -exec mv -i -t archive -- {} +` (preview, `[y/N]`) |
+| `find recursively files older that 2 months from this folder` | `find . … -type f -mtime +59 -print` |
+| `find logs older than 2 months and move them to archive` | `mkdir -p -- archive && find . … -iname '*.log' -mtime +59 … -exec mv -i -t archive -- {} +` (preview, `[y/N]`) |
 | `edit logs.txt` | `sensible-editor logs.txt` (`$VISUAL`/`$EDITOR`, else Debian's `editor`) |
 | `edit logs.txt with micro` / `using micro` / `open logs.txt in micro` | `micro logs.txt` (installed with apt first if missing, after confirmation) |
 | `edit app.log` (file located in `var/log/`) | `sensible-editor var/log/app.log` |
