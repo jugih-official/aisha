@@ -539,6 +539,15 @@ class TestShellSession(LabTest):
         self.assertTrue(self.sh.memory.forget("make a blarg"))
         self.assertEqual(self.sh.memory.rejected_for("make a blarg"), [])
 
+    def test_model_answers_are_learned_as_templates(self):
+        for f in ("a.log", "b.log"):
+            open(os.path.join(self.lab, f), "w").close()
+        _MockLLM.replies = ["tail -n 20 a.log"]
+        self.answers = [""]
+        self.assertEqual(self.sh.handle("?zap the tail of a.log"), 0)
+        self.assertEqual(self.sh.memory.match("zap the tail of a.log"), "tail -n 20 a.log")
+        self.assertEqual(self.sh.memory.match("zap the tail of b.log"), "tail -n 20 b.log")   # no model needed
+
     def test_question_mark_without_a_failure_is_help(self):
         self.sh.interactive = True
         self.sh.handle("true")

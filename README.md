@@ -63,8 +63,9 @@ answer that succeeds is remembered for that line. `"fix_hint": false` (or
 
 Memory grows only from confirmed results, in `~/.config/aisha/learned.json`:
 language model answers that were confirmed and succeeded, picks from the
-suggestion list, and taught commands (as templates, so "frobnicate notes.md"
-also works for other files). It is used in three ways:
+suggestion list, and taught commands. All are saved as templates: file names,
+numbers and quoted text become slots, so "zap the tail of a.log" also works
+for b.log. It is used in three ways:
 
 - **Exact replay.** The same phrase runs the learned command without asking
   the model again.
